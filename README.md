@@ -64,18 +64,18 @@ Without `cores`, the package is a single core, such as a core shared by several 
 
 Each core is written as a package of its own to `<out>/cores/<core>`, which the app depends on. The cores are kept apart from what Cable writes next to them, so that no name of a core can clash with it. Where the target supports it, cores run in a worklet with <https://github.com/holepunchto/bare-kit>, and the addons and assets of every core are linked once into a package of resources, which the app also depends on.
 
-| Target         | Runs in   | Options                                                                            | Resources                                                      |
-| :------------- | :-------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------- |
-| `ios`          | A worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
-| `macos`        | A worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
-| `android`      | A worklet | `package`, required, and `engine`: `'v8'` or `'quickjs'`                           | `<out>/cable-resources`                                        |
-| `jvm`          | A worklet | `package`, required                                                                | None, as each core brings its own                              |
-| `react-native` | A worklet | `package`, required, `ios.engine` and `android.engine`, as for `ios` and `android` | `<out>/ios/CableResources` and `<out>/android/cable-resources` |
-| `pear`         | A sidecar | None                                                                               | None                                                           |
-| `python`       | A sidecar | None                                                                               | None                                                           |
-| `node`         | A sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
-| `electron`     | A sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
-| `bare`         | A worker  | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
+| Target         | Runs in | Options                                                                            | Resources                                                      |
+| :------------- | :------ | :--------------------------------------------------------------------------------- | :------------------------------------------------------------- |
+| `ios`          | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
+| `macos`        | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
+| `android`      | Worklet | `package`, required, and `engine`: `'v8'` or `'quickjs'`                           | `<out>/cable-resources`                                        |
+| `jvm`          | Worklet | `package`, required                                                                | None, as each core brings its own                              |
+| `react-native` | Worklet | `package`, required, `ios.engine` and `android.engine`, as for `ios` and `android` | `<out>/ios/CableResources` and `<out>/android/cable-resources` |
+| `pear`         | Sidecar | None                                                                               | None                                                           |
+| `python`       | Sidecar | None                                                                               | None                                                           |
+| `node`         | Sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
+| `electron`     | Sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
+| `bare`         | Worker  | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
 
 `package` is the Kotlin package that the packages of the cores are named under, such as `com.example.app.cable.core` for the core `core`, and the resources as `com.example.app.cable`. Cable starts the names of everything it writes for itself with `cable`, so a core can't be named `cable` or start with `cable-`.
 
