@@ -1,0 +1,777 @@
+const fs = require('fs')
+const os = require('os')
+const { spawn, spawnSync } = require('child_process')
+const path = require('path')
+const { pathToFileURL } = require('url')
+const test = require('brittle')
+const build = require('./lib/commands/build')
+const init = require('./lib/commands/init')
+const create = require('./lib/commands/create')
+const add = require('./lib/commands/add')
+const clean = require('./lib/commands/clean')
+
+const fixtures = path.join(__dirname, 'test/fixtures')
+
+test('build stows every core for every target and links their resources', async (t) => {
+  const base = await fixture(t, 'app')
+
+  await build({ base })
+
+  for (const file of [
+    'out/node/cores/core/package.json',
+    'out/node/cores/push/package.json',
+    'out/ios/cores/core/Package.swift',
+    'out/ios/cores/push/Package.swift',
+    'out/ios/CableResources/Package.swift'
+  ]) {
+    t.ok(fs.existsSync(path.join(base, file)), file)
+  }
+})
+
+test('build obfuscates the cores unless told not to', async (t) => {
+  const obfuscated = await fixture(t, 'app')
+  const plain = await fixture(t, 'plain')
+
+  await build({ base: obfuscated, targets: ['node'] })
+  await build({ base: plain })
+
+  const read = (base) =>
+    fs.readFileSync(path.join(base, 'out/node/cores/core/index.bundle'), 'latin1')
+
+  t.absent(read(obfuscated).includes('cableMarker'))
+  t.ok(read(plain).includes('cableMarker'))
+})
+
+test('build names a single core after its package', async (t) => {
+  const base = await fixture(t, 'package')
+
+  await build({ base })
+
+  t.ok(fs.existsSync(path.join(base, 'out/node/cores/my-core/package.json')))
+})
+
+async function fixture(t, name) {
+  const base = path.join(fixtures, name)
+
+  await fs.promises.rm(path.join(base, 'out'), { recursive: true, force: true })
+
+  return base
+}
+
+test('init sets up a React Native app with the package of its Android project', async (t) => {
+  const base = await tmp(t, {
+    'package.json': JSON.stringify({ name: 'my-app', dependencies: { 'react-native': '^0.80.0' } }),
+    'android/app/build.gradle': 'android {\n  namespace "com.example.myapp"\n}\n',
+    'ios/MyApp.xcodeproj/project.pbxproj': 'SDKROOT = iphoneos;\n'
+  })
+
+  init({ base })
+  await build({ base })
+
+  const pkg = JSON.parse(read(base, 'package.json'))
+
+  t.is(pkg.dependencies['react-native'], '^0.80.0')
+  t.is(pkg.dependencies.core, 'file:cable/react-native/cores/core')
+  t.ok(pkg.dependencies['react-native-bare-kit'])
+  t.ok(fs.existsSync(path.join(base, 'cable/react-native/cores/core/package.json')))
+  t.ok(
+    read(base, 'cable/react-native/android/cable-resources/build.gradle').includes(
+      'namespace = "com.example.myapp.cable"'
+    )
+  )
+  t.absent(fs.existsSync(path.join(base, 'cable/ios')))
+})
+
+test('init sets up native iOS and Android apps side by side', async (t) => {
+  const base = await tmp(t, {
+    'MyApp.xcodeproj/project.pbxproj': 'SDKROOT = iphoneos;\n',
+    'app/build.gradle.kts':
+      'plugins {\n  alias(libs.plugins.android.application)\n}\n\nandroid {\n  namespace = "com.example.native"\n}\n'
+  })
+
+  init({ base })
+  await build({ base })
+
+  t.ok(fs.existsSync(path.join(base, 'cable/ios/cores/core/Package.swift')))
+  t.ok(
+    read(base, 'cable/android/cores/core/build.gradle').includes('com.example.native.cable.core')
+  )
+})
+
+test('init leaves an app that is already set up alone', async (t) => {
+  const base = await tmp(t, { 'package.json': '{}', 'cable.config.js': '// Mine\n' })
+
+  t.exception(() => init({ base }), /cable\.config\.js already exists/)
+  t.is(read(base, 'cable.config.js'), '// Mine\n')
+  t.is(read(base, 'package.json'), '{}')
+})
+
+test('create makes a core of its own that builds', async (t) => {
+  const base = path.join(await tmp(t), 'shared-core')
+
+  create({ dir: base, targets: ['node', 'python'] })
+  await build({ base })
+
+  t.ok(fs.existsSync(path.join(base, 'cable/node/cores/shared-core/package.json')))
+  t.ok(
+    read(base, 'cable/python/cores/shared-core/pyproject.toml').includes(
+      'name = "cable-shared-core"'
+    )
+  )
+  t.absent(JSON.parse(read(base, 'package.json')).dependencies?.['shared-core'])
+})
+
+test('add inserts targets into the config as it is written', async (t) => {
+  const base = await tmp(t, {
+    'package.json': JSON.stringify({ name: 'my-core' }),
+    'index.js': 'module.exports = function start() {}\n',
+    'cable.config.js': 'module.exports = {\n  // Mine\n  targets: {}\n}\n'
+  })
+
+  await add({ base, targets: ['node'] })
+  await add({ base, targets: ['android'], identifier: 'com.example.core' })
+  await build({ base })
+
+  t.ok(read(base, 'cable.config.js').includes('// Mine'))
+  t.ok(fs.existsSync(path.join(base, 'cable/node/cores/my-core/package.json')))
+  t.ok(
+    read(base, 'cable/android/cores/my-core/build.gradle').includes(
+      'com.example.core.cable.my_core'
+    )
+  )
+  await t.exception(add({ base, targets: ['node'] }), /already set/)
+})
+
+test('build keeps the cores in package.json in step with the config', async (t) => {
+  const base = await tmp(t, {
+    'package.json': JSON.stringify({
+      name: 'my-app',
+      dependencies: { express: '^5.0.0', old: 'file:cable/node/old' }
+    }),
+    'core.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { core: './core.js' },
+      targets: { node: { out: 'cable/node' } }
+    }`
+  })
+
+  await build({ base })
+
+  t.alike(JSON.parse(read(base, 'package.json')).dependencies, {
+    core: 'file:cable/node/cores/core',
+    express: '^5.0.0'
+  })
+
+  await fs.promises.writeFile(
+    path.join(base, 'cable.config.js'),
+    "module.exports = { cores: { express: './core.js' }, targets: { node: { out: 'cable/node' } } }"
+  )
+
+  await t.exception(build({ base }), /package.json already depends on 'express'/)
+})
+
+test('build applies the Gradle scripts of the cores in the build of an Android app once', async (t) => {
+  const base = await tmp(t, {
+    'settings.gradle.kts': 'include(":app")',
+    'app/build.gradle': 'plugins {\n  id "com.android.application"\n}\n',
+    'core.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { core: './core.js' },
+      targets: { android: { out: 'cable/android', options: { package: 'com.example.app' } } }
+    }`
+  })
+
+  await build({ base })
+  await build({ base })
+
+  t.is(
+    read(base, 'settings.gradle.kts'),
+    'include(":app")\n\napply(from = "cable/android/include.gradle")\n'
+  )
+  t.is(
+    read(base, 'app/build.gradle'),
+    'plugins {\n  id "com.android.application"\n}\n\napply from: \'../cable/android/dependencies.gradle\'\n'
+  )
+
+  const include = read(base, 'cable/android/include.gradle')
+
+  t.ok(
+    include.includes(
+      "project(':cable:core').projectDir = new File(settingsDir, 'cable/android/cores/core')"
+    )
+  )
+  t.ok(include.includes("include ':cable:cable-resources'"))
+  t.ok(
+    read(base, 'cable/android/dependencies.gradle').includes(
+      "implementation project(':cable:core')"
+    )
+  )
+})
+
+test('build asks for the Swift package of the cores until the Xcode project adds it', async (t) => {
+  const base = await tmp(t, {
+    'MyApp.xcodeproj/project.pbxproj': 'SDKROOT = iphoneos;\n',
+    'a.js': 'module.exports = function start() {}\n',
+    'b.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { 'core-a': './a.js', 'core-b': './b.js' },
+      targets: { ios: { out: 'cable/ios' } }
+    }`
+  })
+
+  t.ok(cable(['build'], base).stdout.includes('Add the local package in cable/ios'))
+
+  t.is(
+    read(base, 'cable/ios/Sources/Cable/Cable.swift'),
+    '@_exported import CoreA\n@_exported import CoreB\n@_exported import CableResources\n'
+  )
+  t.ok(read(base, 'cable/ios/Package.swift').includes('.product(name: "CoreA", package: "core-a")'))
+
+  await fs.promises.appendFile(
+    path.join(base, 'MyApp.xcodeproj/project.pbxproj'),
+    'relativePath = cable/ios;\n'
+  )
+
+  t.absent(cable(['build'], base).stdout.includes('Add the local package'))
+})
+
+test('build keeps the cores apart from what Cable writes next to them', async (t) => {
+  const base = await tmp(t, {
+    'core.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { sources: './core.js' },
+      targets: { ios: { out: 'cable/ios' } }
+    }`
+  })
+
+  await build({ base })
+
+  t.ok(fs.existsSync(path.join(base, 'cable/ios/cores/sources/Package.swift')))
+  t.is(
+    read(base, 'cable/ios/Sources/Cable/Cable.swift'),
+    '@_exported import Sources\n@_exported import CableResources\n'
+  )
+})
+
+test('build refuses a core named as Cable names what it writes', async (t) => {
+  const base = await tmp(t, {
+    'core.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { 'cable-resources': './core.js' },
+      targets: { ios: { out: 'cable/ios' } }
+    }`
+  })
+
+  await t.exception(build({ base }), /Core name 'cable-resources' is taken by Cable/)
+})
+
+test('clean removes what Cable wrote and nothing else', async (t) => {
+  const base = await tmp(t, {
+    'package.json': JSON.stringify({ name: 'my-app' }),
+    'core.js': 'module.exports = function start() {}\n',
+    'cable.config.js': `module.exports = {
+      cores: { core: './core.js' },
+      targets: {
+        ios: { out: 'cable/ios' },
+        'react-native': { out: 'cable/react-native', options: { package: 'com.example.app' } }
+      }
+    }`
+  })
+
+  await build({ base })
+
+  await fs.promises.writeFile(path.join(base, 'cable/ios/mine.txt'), 'Mine\n')
+  await fs.promises.mkdir(path.join(base, '.cache/cable/inspect'), { recursive: true })
+  await fs.promises.mkdir(path.join(base, '.cache/other'), { recursive: true })
+
+  await clean({ base })
+
+  t.absent(fs.existsSync(path.join(base, 'cable/ios/cores')))
+  t.absent(fs.existsSync(path.join(base, 'cable/ios/Package.swift')))
+  t.absent(fs.existsSync(path.join(base, 'cable/ios/Sources')))
+  t.absent(fs.existsSync(path.join(base, 'cable/react-native')))
+  t.absent(fs.existsSync(path.join(base, '.cache/cable')))
+  t.ok(fs.existsSync(path.join(base, '.cache/other')), 'the caches of other tools are left alone')
+  t.ok(fs.existsSync(path.join(base, 'cable/ios/mine.txt')))
+  t.ok(fs.existsSync(path.join(base, 'core.js')))
+})
+
+test('inspect reports the files and addons of each core for each target', (t) => {
+  const { status, stdout } = cable(
+    ['inspect', '--json', '--core', 'core'],
+    path.join(fixtures, 'app')
+  )
+
+  t.is(status, 0)
+
+  const reports = JSON.parse(stdout)
+  const node = reports.find((report) => report.target === 'node')
+  const ios = reports.find((report) => report.target === 'ios')
+
+  t.is(reports.length, 2)
+  t.ok(node.files.some((file) => file.path === 'core.js'))
+  t.ok(node.addons.some((addon) => addon.name === 'bare-signals'))
+  t.absent(ios.addons.some((addon) => addon.name === 'bare-signals'))
+  t.alike(ios.hosts, ['ios-arm64', 'ios-arm64-simulator', 'ios-x64-simulator'])
+})
+
+test(
+  'build keeps what it builds out of git, so a development build changes nothing in it',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await devApp(t, 'module.exports = function start() {}\n')
+
+    git(base, 'init', '-q')
+
+    t.is(cable(['build'], base).status, 0)
+
+    const kept = git(base, 'status', '--porcelain', '--untracked-files=all', 'cable')
+
+    t.ok(kept.includes('cable/node/cores/core/package.json'))
+    t.absent(kept.includes('index.bundle'))
+
+    await dev(t, base)
+
+    t.is(git(base, 'status', '--porcelain', '--untracked-files=all', 'cable'), kept)
+  }
+)
+
+test('doctor tells when what build builds is missing, as in a fresh clone', async (t) => {
+  const base = await devApp(t, 'module.exports = function start() {}\n')
+
+  git(base, 'init', '-q')
+
+  t.is(cable(['build'], base).status, 0)
+  t.is(cable(['doctor'], base).status, 0)
+
+  git(base, 'clean', '-fdXq', 'cable')
+
+  const doctor = cable(['doctor'], base)
+
+  t.is(doctor.status, 1)
+  t.ok(doctor.stdout.includes('cable/node/cores/core/index.bundle is missing, so run cable build'))
+})
+
+test(
+  'doctor flags a development build until a build replaces it',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await devApp(t, 'module.exports = function start() {}\n')
+
+    await dev(t, base)
+
+    const flagged = cable(['doctor'], base)
+
+    t.is(flagged.status, 1)
+    t.ok(flagged.stdout.includes('cable/node holds a development build'))
+
+    t.is(cable(['build'], base).status, 0)
+    t.is(cable(['doctor'], base).status, 0)
+  }
+)
+
+test('doctor fails when a core cannot find what it imports', async (t) => {
+  const base = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cable-'))
+
+  t.teardown(() => fs.promises.rm(base, { recursive: true, force: true }))
+
+  await fs.promises.writeFile(path.join(base, 'core.js'), "require('not-installed')\n")
+  await fs.promises.writeFile(
+    path.join(base, 'cable.config.js'),
+    "module.exports = { cores: { core: './core.js' }, targets: { node: { out: 'cable/node' } } }"
+  )
+
+  const { status, stdout } = cable(['doctor'], base)
+
+  t.is(status, 1)
+  t.ok(stdout.includes("Core 'core' does not bundle"))
+  t.ok(stdout.includes("Cannot find module 'not-installed'"))
+})
+
+test('dev refreshes a running core as its files change', { timeout: 60000 }, async (t) => {
+  const base = await devApp(
+    t,
+    "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('one'))\n}\n"
+  )
+
+  await dev(t, base)
+
+  const { ipc, ask } = await startCore(base)
+
+  t.is(await ask(), 'one')
+
+  const reloaded = new Promise((resolve) => ipc.once('reload', resolve))
+
+  await fs.promises.writeFile(
+    path.join(base, 'core.js'),
+    "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('two'))\n}\n"
+  )
+
+  await reloaded
+
+  t.is(await ask(), 'two', 'the app is told once the new core is ready')
+  t.is(await ipc.terminate(), 0)
+})
+
+test(
+  'dev answers what the app sends while a core is broken once it is fixed',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await devApp(
+      t,
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('one'))\n}\n"
+    )
+
+    const output = await dev(t, base)
+
+    const { ipc, ask } = await startCore(base)
+
+    t.is(await ask(), 'one')
+
+    await fs.promises.writeFile(path.join(base, 'core.js'), 'module.exports = function start() {\n')
+    await until(() => output.text, /SyntaxError/)
+
+    const asked = ask()
+
+    await fs.promises.writeFile(
+      path.join(base, 'core.js'),
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('fixed'))\n}\n"
+    )
+
+    t.is(await asked, 'fixed')
+    t.is(await ipc.terminate(), 0)
+  }
+)
+
+test(
+  'dev fails what the old core left unanswered, and drops its handlers',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await devApp(
+      t,
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('one'))\n  rpc.respond(2, () => new Promise(() => {}))\n}\n"
+    )
+
+    await dev(t, base)
+
+    const { ipc, ask } = await startCore(base)
+
+    t.is(await ask(), 'one')
+
+    const unanswered = ask(2)
+
+    await fs.promises.writeFile(
+      path.join(base, 'core.js'),
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('two'))\n}\n"
+    )
+
+    await t.exception(unanswered, /The core stopped before it answered/)
+
+    t.is(await until(ask, 'two'), 'two')
+    await t.exception(ask(2), /Unknown command 2/)
+    t.is(await ipc.terminate(), 0)
+  }
+)
+
+test(
+  'dev starts the new core once the old one runs out of grace',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await devApp(
+      t,
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('one'))\n\n  return () => new Promise(() => {})\n}\n",
+      ', grace: 500'
+    )
+
+    const output = await dev(t, base)
+
+    const { ipc, ask } = await startCore(base)
+
+    t.is(await ask(), 'one')
+
+    await fs.promises.writeFile(
+      path.join(base, 'core.js'),
+      "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('two'))\n}\n"
+    )
+
+    t.is(await until(ask, 'two'), 'two')
+    t.ok(await until(() => output.text, /did not stop within 500 ms/))
+    t.is(await ipc.terminate(), 0)
+  }
+)
+
+test('dev stops a core on an uncaught error until it is fixed', { timeout: 60000 }, async (t) => {
+  const base = await devApp(
+    t,
+    "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('one'))\n  rpc.respond(2, () => {\n    setTimeout(() => {\n      throw new Error('Boom')\n    })\n\n    return new Promise(() => {})\n  })\n}\n"
+  )
+
+  const output = await dev(t, base)
+
+  const { ipc, ask } = await startCore(base)
+
+  t.is(await ask(), 'one')
+
+  await t.exception(ask(2), /The core stopped before it answered/)
+  await until(() => output.text, /Boom/)
+
+  const asked = ask()
+
+  await fs.promises.writeFile(
+    path.join(base, 'core.js'),
+    "module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('fixed'))\n}\n"
+  )
+
+  t.is(await asked, 'fixed')
+  t.is(await ipc.terminate(), 0)
+})
+
+test('dev warns once about a core that returns no stop()', { timeout: 60000 }, async (t) => {
+  const core = (reply) =>
+    `module.exports = function start({ rpc }) {\n  rpc.respond(1, () => Buffer.from('${reply}'))\n}\n`
+
+  const base = await devApp(t, core('one'))
+
+  const output = await dev(t, base)
+
+  const { ipc, ask } = await startCore(base)
+
+  t.is(await ask(), 'one')
+
+  for (const reply of ['two', 'three']) {
+    await fs.promises.writeFile(path.join(base, 'core.js'), core(reply))
+
+    await until(ask, reply)
+  }
+
+  t.is(output.text.split('returned no stop() function').length - 1, 1)
+  t.is(await ipc.terminate(), 0)
+})
+
+test(
+  'dev tells when an update brings in an addon the app was not built with',
+  { timeout: 60000 },
+  async (t) => {
+    const base = await tmp(t, {
+      'package.json': JSON.stringify({ name: 'dev-app' }),
+      'core.js': 'module.exports = function start() {}\n',
+      'cable.config.js':
+        "module.exports = { cores: { core: './core.js' }, targets: { ios: { out: 'cable/ios' } } }"
+    })
+
+    const output = await dev(t, base)
+    const core = path.join(base, 'core.js')
+
+    // The harness of the development build brings bare-tcp along itself.
+    await fs.promises.writeFile(core, "require('bare-tcp')\nmodule.exports = function start() {}\n")
+    await until(() => output.text, /core for iOS updated/)
+
+    await fs.promises.writeFile(
+      core,
+      "require('bare-crypto')\nmodule.exports = function start() {}\n"
+    )
+    await until(() => output.text, /The app wasn't built with bare-crypto .+, so restart cable dev/)
+
+    t.absent(output.text.includes('bare-tcp '))
+  }
+)
+
+const echo = `module.exports = function start({ rpc }) {
+  rpc.respond(1, (req, data) => data)
+  rpc.respond(2, () => {
+    throw new Error('Refused')
+  })
+
+  return () => console.log('Stopped')
+}
+`
+
+test('run stops the core when told to', { timeout: 30000 }, async (t) => {
+  const base = await coreApp(t, echo)
+
+  const child = spawn(process.execPath, [path.join(__dirname, 'bin.js'), 'run'], { cwd: base })
+
+  let output = ''
+
+  child.stdout.on('data', (data) => (output += data))
+
+  await until(() => output, /^Started /m)
+
+  child.kill('SIGINT')
+
+  const [code] = await new Promise((resolve) => child.on('exit', (...args) => resolve(args)))
+
+  t.is(code, 0)
+  t.ok(output.includes('Stopped'), 'the core was given the chance to stop')
+})
+
+test('call prints the reply to a request, and only that', async (t) => {
+  const base = await coreApp(t, echo)
+
+  const replied = cable(['call', '1', 'Hello'], base)
+
+  t.is(replied.status, 0)
+  t.is(replied.stdout, 'Hello\n')
+
+  const refused = cable(['call', '2'], base)
+
+  t.is(refused.status, 1)
+  t.ok(refused.stderr.includes('Refused'))
+
+  const piped = cable(['call'], base, '1 One\n2\n1 Two\n')
+
+  t.is(piped.status, 0)
+  t.is(piped.stdout, 'One\nTwo\n')
+})
+
+test('test exits with the outcome of the tests', async (t) => {
+  const base = await coreApp(t, echo, {
+    'test/index.js': "require('brittle')('passes', (t) => t.pass())\n",
+    'failing.js': "require('brittle')('fails', (t) => t.fail())\n"
+  })
+
+  const passed = cable(['test'], base)
+
+  t.is(passed.status, 0)
+  t.ok(passed.stdout.startsWith('TAP version'), 'stdout holds only what the tests print')
+  t.is(cable(['test', 'failing'], base).status, 1)
+})
+
+test('test can start the core and request it as the app would', async (t) => {
+  const base = await coreApp(t, echo, {
+    'test/index.js': `const test = require('brittle')
+const { start } = require('cable/test')
+
+test('core', async (t) => {
+  const { rpc } = await start(t, require('../core'))
+
+  const echoed = rpc.request(1)
+  echoed.send('Hello')
+  t.alike(await echoed.reply(), Buffer.from('Hello'))
+
+  const refused = rpc.request(2)
+  refused.send()
+  await t.exception(refused.reply(), /Refused/)
+})
+`
+  })
+
+  await fs.promises.mkdir(path.join(base, 'node_modules'))
+  await fs.promises.symlink(__dirname, path.join(base, 'node_modules', 'cable'), 'junction')
+
+  const { status, stdout } = cable(['test'], base)
+
+  t.is(status, 0)
+  t.ok(stdout.includes('Stopped'), 'the core was stopped once the test ended')
+})
+
+test('test lowers the tests as for the engine it is given', async (t) => {
+  const base = await coreApp(t, echo, {
+    'test.mjs':
+      "import test from 'brittle'\n\ntest('lowered', (t) => t.is(typeof module, 'object'))\n"
+  })
+
+  t.is(cable(['test'], base).status, 1)
+  t.is(cable(['test', '--engine', 'quickjs'], base).status, 0)
+})
+
+let tmps = 0
+
+function coreApp(t, core, files = {}) {
+  return tmp(t, {
+    'package.json': JSON.stringify({ name: 'core-app' }),
+    'core.js': core,
+    'cable.config.js': "module.exports = { cores: { core: './core.js' } }",
+    ...files
+  })
+}
+let ports = 19300 + (process.pid % 500) * 4
+
+function devApp(t, core, options = '') {
+  return tmp(t, {
+    'package.json': JSON.stringify({ name: 'dev-app' }),
+    'core.js': core,
+    'cable.config.js': `module.exports = { cores: { core: './core.js' }, targets: { node: { out: 'cable/node' } }${options} }`
+  })
+}
+
+// Resolves once the dev server is watching, with what it has printed so far.
+function dev(t, base) {
+  const child = spawn(
+    process.execPath,
+    [path.join(__dirname, 'bin.js'), 'dev', '--port', String(ports++)],
+    {
+      cwd: base
+    }
+  )
+
+  const output = { text: '' }
+
+  child.stdout.on('data', (data) => (output.text += data))
+  child.stderr.on('data', (data) => (output.text += data))
+
+  t.teardown(() => {
+    child.kill()
+    return new Promise((resolve) => child.on('exit', resolve))
+  })
+
+  return until(() => output.text, /Watching/).then(() => output)
+}
+
+async function startCore(base) {
+  const harness = await import(
+    pathToFileURL(path.join(base, 'cable/node/cores/core/index.js')).href
+  )
+  const { ipc, rpc } = await harness.start()
+
+  async function ask(command = 1) {
+    const req = rpc.request(command)
+    req.send('')
+    return (await req.reply()).toString()
+  }
+
+  return { ipc, ask }
+}
+
+async function until(fn, expected) {
+  for (;;) {
+    const value = await fn()
+
+    if (expected instanceof RegExp ? expected.test(value) : value === expected) return value
+
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+async function tmp(t, files = {}) {
+  const base = path.join(fixtures, 'tmp', `${process.pid}-${++tmps}`)
+
+  t.teardown(() => fs.promises.rm(base, { recursive: true, force: true }))
+
+  for (const [name, source] of Object.entries(files)) {
+    const file = path.join(base, name)
+
+    await fs.promises.mkdir(path.dirname(file), { recursive: true })
+    await fs.promises.writeFile(file, source)
+  }
+
+  await fs.promises.mkdir(base, { recursive: true })
+
+  return base
+}
+
+function cable(args, cwd, input) {
+  return spawnSync(process.execPath, [path.join(__dirname, 'bin.js'), ...args], {
+    cwd,
+    input,
+    encoding: 'utf8'
+  })
+}
+
+function git(cwd, ...args) {
+  return spawnSync('git', args, { cwd, encoding: 'utf8' }).stdout
+}
+
+function read(base, file) {
+  return fs.readFileSync(path.join(base, file), 'utf8')
+}

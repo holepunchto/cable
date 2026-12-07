@@ -1,0 +1,8 @@
+{
+  "name": "cable-fixture-app",
+  "private": true,
+  "dependencies": {
+    "core": "file:out/node/cores/core",
+    "push": "file:out/node/cores/push"
+  }
+}

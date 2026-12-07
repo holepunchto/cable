@@ -1,0 +1,7 @@
+{
+  "name": "cable-fixture-plain",
+  "private": true,
+  "dependencies": {
+    "core": "file:out/node/cores/core"
+  }
+}

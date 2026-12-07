@@ -1,0 +1,7 @@
+node_modules
+coverage
+sandbox
+package-lock.json
+test/fixtures/*/out
+test/fixtures/*/.cache
+test/fixtures/tmp

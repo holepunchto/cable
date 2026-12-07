@@ -1,0 +1,8 @@
+{
+  "name": "@scope/my-core",
+  "private": true,
+  "main": "core.js",
+  "dependencies": {
+    "my-core": "file:out/node/my-core"
+  }
+}
