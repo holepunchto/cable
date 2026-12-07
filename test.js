@@ -58,7 +58,7 @@ async function fixture(t, name) {
   return base
 }
 
-test('init sets up a React Native app with the package of its Android project', async (t) => {
+test('init sets up a React Native app with the identifier of its Android project', async (t) => {
   const base = await tmp(t, {
     'package.json': JSON.stringify({ name: 'my-app', dependencies: { 'react-native': '^0.80.0' } }),
     'android/app/build.gradle': 'android {\n  namespace "com.example.myapp"\n}\n',
@@ -80,6 +80,38 @@ test('init sets up a React Native app with the package of its Android project', 
     )
   )
   t.absent(fs.existsSync(path.join(base, 'cable/ios')))
+})
+
+test('init sets up an Expo app and lists the config plugin in app.json', async (t) => {
+  const base = await tmp(t, {
+    'package.json': JSON.stringify({
+      name: 'my-app',
+      dependencies: { expo: '^58.0.0', 'react-native': '^0.80.0' }
+    }),
+    'app.json': JSON.stringify({
+      expo: { name: 'my-app', android: { package: 'com.example.myapp' } }
+    })
+  })
+
+  init({ base })
+
+  t.ok(
+    read(base, 'cable.config.js').includes(
+      "expo: { out: 'cable/expo', options: { identifier: 'com.example.myapp' } }"
+    )
+  )
+
+  await build({ base })
+
+  t.alike(JSON.parse(read(base, 'app.json')).expo.plugins, ['expo-cable'])
+  t.is(JSON.parse(read(base, 'package.json')).dependencies.core, 'file:cable/expo/cores/core')
+  t.ok(read(base, 'cable/expo/ios/Package.swift').includes('.package(path: "CableResources")'))
+  t.ok(read(base, 'cable/expo/android/include.gradle').includes("include ':cable:cable-resources'"))
+
+  const doctor = cable(['doctor'], base).stdout
+
+  t.ok(doctor.includes('The Expo config lists the expo-cable plugin'))
+  t.ok(doctor.includes('Install expo-cable'))
 })
 
 test('init sets up native iOS and Android apps side by side', async (t) => {
@@ -177,7 +209,7 @@ test('build applies the Gradle scripts of the cores in the build of an Android a
     'core.js': 'module.exports = function start() {}\n',
     'cable.config.js': `module.exports = {
       cores: { core: './core.js' },
-      targets: { android: { out: 'cable/android', options: { package: 'com.example.app' } } }
+      targets: { android: { out: 'cable/android', options: { identifier: 'com.example.app' } } }
     }`
   })
 
@@ -273,7 +305,7 @@ test('clean removes what Cable wrote and nothing else', async (t) => {
       cores: { core: './core.js' },
       targets: {
         ios: { out: 'cable/ios' },
-        'react-native': { out: 'cable/react-native', options: { package: 'com.example.app' } }
+        'react-native': { out: 'cable/react-native', options: { identifier: 'com.example.app' } }
       }
     }`
   })

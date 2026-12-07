@@ -42,7 +42,7 @@ module.exports = ({ mode }) => ({
   cores: { core: './core.js', push: './push.js' },
   targets: {
     ios: { out: './ios/cores', options: { engine: 'javascriptcore' } },
-    android: { out: './android/cores', options: { package: 'com.example.app' } }
+    android: { out: './android/cores', options: { identifier: 'com.example.app' } }
   },
   obfuscate: mode === 'build' && { level: 'high' }
 })
@@ -64,32 +64,34 @@ Without `cores`, the package is a single core, such as a core shared by several 
 
 Each core is written as a package of its own to `<out>/cores/<core>`, which the app depends on. The cores are kept apart from what Cable writes next to them, so that no name of a core can clash with it. Where the target supports it, cores run in a worklet with <https://github.com/holepunchto/bare-kit>, and the addons and assets of every core are linked once into a package of resources, which the app also depends on.
 
-| Target         | Runs in | Options                                                                            | Resources                                                      |
-| :------------- | :------ | :--------------------------------------------------------------------------------- | :------------------------------------------------------------- |
-| `ios`          | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
-| `macos`        | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                             | `<out>/CableResources`                                         |
-| `android`      | Worklet | `package`, required, and `engine`: `'v8'` or `'quickjs'`                           | `<out>/cable-resources`                                        |
-| `jvm`          | Worklet | `package`, required                                                                | None, as each core brings its own                              |
-| `react-native` | Worklet | `package`, required, `ios.engine` and `android.engine`, as for `ios` and `android` | `<out>/ios/CableResources` and `<out>/android/cable-resources` |
-| `pear`         | Sidecar | None                                                                               | None                                                           |
-| `python`       | Sidecar | None                                                                               | None                                                           |
-| `node`         | Sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
-| `electron`     | Sidecar | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
-| `bare`         | Worker  | `module`: `'esm'` or `'cjs'`                                                       | None                                                           |
+| Target         | Runs in | Options                                                                               | Resources                                                      |
+| :------------- | :------ | :------------------------------------------------------------------------------------ | :------------------------------------------------------------- |
+| `ios`          | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                                | `<out>/CableResources`                                         |
+| `macos`        | Worklet | `engine`: `'v8'` or `'javascriptcore'`                                                | `<out>/CableResources`                                         |
+| `android`      | Worklet | `identifier`, required, and `engine`: `'v8'` or `'quickjs'`                           | `<out>/cable-resources`                                        |
+| `jvm`          | Worklet | `identifier`, required                                                                | None, as each core brings its own                              |
+| `react-native` | Worklet | `identifier`, required, `ios.engine` and `android.engine`, as for `ios` and `android` | `<out>/ios/CableResources` and `<out>/android/cable-resources` |
+| `expo`         | Worklet | As for `react-native`                                                                 | As for `react-native`                                          |
+| `pear`         | Sidecar | None                                                                                  | None                                                           |
+| `python`       | Sidecar | None                                                                                  | None                                                           |
+| `node`         | Sidecar | `module`: `'esm'` or `'cjs'`                                                          | None                                                           |
+| `electron`     | Sidecar | `module`: `'esm'` or `'cjs'`                                                          | None                                                           |
+| `bare`         | Worker  | `module`: `'esm'` or `'cjs'`                                                          | None                                                           |
 
-`package` is the Kotlin package that the packages of the cores are named under, such as `com.example.app.cable.core` for the core `core`, and the resources as `com.example.app.cable`. Cable starts the names of everything it writes for itself with `cable`, so a core can't be named `cable` or start with `cable-`.
+`identifier` is the identifier of the app, such as `com.example.app`. The Kotlin packages of the cores are named under it, such as `com.example.app.cable.core` for the core `core`, and the resources as `com.example.app.cable`. Cable starts the names of everything it writes for itself with `cable`, so a core can't be named `cable` or start with `cable-`.
 
 ### Wiring
 
 `cable build` also wires the cores and the resources into the app, unless the package is itself the core. The app is pointed once at files that Cable writes to `out`, so that adding, renaming, or removing a core doesn't change the app again:
 
-| Target                             | Wiring                                                                                                                                                                                                                                                                 |
-| :--------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `node`, `electron`, `bare`, `pear` | Each core is added to the dependencies in `package.json` as `"<core>": "file:<out>/cores/<core>"`, and removed again once it's gone. Run `npm install` after.                                                                                                          |
-| `ios`, `macos`                     | `<out>/Package.swift` is a package with a single `Cable` library, which brings along every core and the resources. Add it to the app once in Xcode, with File > Add Package Dependencies > Add Local, and then `import Cable`.                                         |
-| `android`, `jvm`                   | `<out>/include.gradle` includes every core and the resources in the Gradle build as `:cable:<name>`, and `<out>/dependencies.gradle` makes the app module depend on them. Cable applies them at the end of `settings.gradle` and the `build.gradle` of the app module. |
-| `react-native`                     | As for `node`, along with `react-native-bare-kit`, which React Native only links for the direct dependencies of the app. The resources are wired as for `ios` in `<out>/ios` and as for `android` in `<out>/android`.                                                  |
-| `python`                           | Left to the app, such as with `pip install -e <out>/cores/<core>`. Each core is installed as the distribution `cable-<core>` and imported as `<core>`.                                                                                                                 |
+| Target                             | Wiring                                                                                                                                                                                                                                                                       |
+| :--------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node`, `electron`, `bare`, `pear` | Each core is added to the dependencies in `package.json` as `"<core>": "file:<out>/cores/<core>"`, and removed again once it's gone. Run `npm install` after.                                                                                                                |
+| `ios`, `macos`                     | `<out>/Package.swift` is a package with a single `Cable` library, which brings along every core and the resources. Add it to the app once in Xcode, with File > Add Package Dependencies > Add Local, and then `import Cable`.                                               |
+| `android`, `jvm`                   | `<out>/include.gradle` includes every core and the resources in the Gradle build as `:cable:<name>`, and `<out>/dependencies.gradle` makes the app module depend on them. Cable applies them at the end of `settings.gradle` and the `build.gradle` of the app module.       |
+| `react-native`                     | As for `node`, along with `react-native-bare-kit`, which React Native only links for the direct dependencies of the app. The resources are wired as for `ios` in `<out>/ios` and as for `android` in `<out>/android`.                                                        |
+| `expo`                             | As for `react-native`, though the native projects are generated by prebuild, so the config plugin of <https://github.com/holepunchto/expo-cable> wires the resources into them. Cable adds `expo-cable` to the plugins in `app.json`. Install it with `npm i -D expo-cable`. |
+| `python`                           | Left to the app, such as with `pip install -e <out>/cores/<core>`. Each core is installed as the distribution `cable-<core>` and imported as `<core>`.                                                                                                                       |
 
 What is left to do by hand is printed by `cable build` until it's done, and checked by `cable doctor`. As the cores are added to `package.json` under their own names, only one of the targets that add them can be set at a time. With more than one core, Swift names what they share by the module of the core, such as `CoreA.start()`.
 
@@ -146,6 +148,26 @@ final class CoreTests: XCTestCase {
 
 Only these tests run the core on the engine of the target, as `cable test --engine` lowers the tests as for an engine but runs them on V8.
 
+### Expo
+
+An Expo app uses the `expo` target, which `cable init` picks for it. Unlike for `react-native`, `npx expo prebuild` builds the cores with the config plugin of `expo-cable`, so a build from a fresh clone, such as on EAS Build, has them without running `cable build` first. A development build of `cable dev` is left in place.
+
+For workers without the rest of Cable, such as RPC, `cable dev` and `cable test`, <https://github.com/holepunchto/expo-bare-kit> packs them with Metro instead.
+
+### API
+
+The commands are also available from JavaScript, such as for other tools to build on:
+
+```js
+const cable = require('cable')
+
+await cable.build({ base: process.cwd(), targets: ['expo'] })
+
+const { out, options, development } = await cable.target(process.cwd(), 'expo')
+```
+
+`build({ base, targets })` builds as `cable build` does. `target(base, name)` resolves a target of `cable.config.js` to the absolute path of its output, its options with their defaults, and whether `cable dev` left a development build in its output.
+
 ### Commands
 
 #### `cable create`
@@ -162,6 +184,7 @@ Set up Cable in the app in the current directory. It writes `cable.config.js` wi
 
 | Target         | Found by                                                                |
 | :------------- | :---------------------------------------------------------------------- |
+| `expo`         | `expo` in the dependencies of `package.json`                            |
 | `react-native` | `react-native` in the dependencies of `package.json`                    |
 | `pear`         | `pear-runtime` in the dependencies of `package.json`, or a `pear` field |
 | `electron`     | `electron` in the dependencies of `package.json`                        |
@@ -171,7 +194,7 @@ Set up Cable in the app in the current directory. It writes `cable.config.js` wi
 | `jvm`          | Any other Gradle build                                                  |
 | `python`       | `pyproject.toml`, `setup.py` or `requirements.txt`                      |
 
-The identifier names the Kotlin package of the cores, and is the `namespace` or `applicationId` of the Android project, unless told otherwise.
+The identifier names the Kotlin packages of the cores, and is the `android.package` of an Expo app or the `namespace` or `applicationId` of the Android project, unless told otherwise.
 
 ```console
 cable init [--target|-t <name>]... [--identifier <id>]
@@ -179,7 +202,7 @@ cable init [--target|-t <name>]... [--identifier <id>]
 
 #### `cable add`
 
-Add targets to `cable.config.js`, built into `cable/<target>`. The identifier is the Kotlin package of the targets already set, or that of the Android project, unless told otherwise.
+Add targets to `cable.config.js`, built into `cable/<target>`. The identifier is that of the targets already set, or that of the Android project, unless told otherwise.
 
 ```console
 cable add <target>... [--identifier <id>]
