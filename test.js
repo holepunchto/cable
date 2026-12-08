@@ -9,6 +9,7 @@ const init = events(require('./lib/commands/init'))
 const create = events(require('./lib/commands/create'))
 const add = events(require('./lib/commands/add'))
 const clean = events(require('./lib/commands/clean'))
+const run = require('./lib/commands/run')
 
 const fixtures = path.join(__dirname, 'test/fixtures')
 
@@ -414,7 +415,11 @@ test('doctor tells when what build builds is missing, as in a fresh clone', asyn
   const doctor = cable(['doctor'], base)
 
   t.is(doctor.status, 1)
-  t.ok(doctor.stdout.includes('cable/node/cores/core/index.bundle is missing, so run cable build'))
+  t.ok(
+    doctor.stdout.includes(
+      `${path.join('cable', 'node', 'cores', 'core', 'index.bundle')} is missing, so run cable build`
+    )
+  )
 })
 
 test(
@@ -428,7 +433,7 @@ test(
     const flagged = cable(['doctor'], base)
 
     t.is(flagged.status, 1)
-    t.ok(flagged.stdout.includes('cable/node holds a development build'))
+    t.ok(flagged.stdout.includes(`${path.join('cable', 'node')} holds a development build`))
 
     t.is(cable(['build'], base).status, 0)
     t.is(cable(['doctor'], base).status, 0)
@@ -740,24 +745,55 @@ function schemaApp(t, core, files = {}) {
   })
 }
 
-test('run stops the core when told to', { timeout: 30000 }, async (t) => {
+test('run stops the core once its signal is aborted', { timeout: 30000 }, async (t) => {
   const base = await coreApp(t, echo)
 
-  const child = spawn(process.execPath, [path.join(__dirname, 'bin.js'), 'run'], { cwd: base })
+  // The output of the core goes to a file, as the core runs in a process of
+  // its own.
+  const output = fs.openSync(path.join(base, 'output.log'), 'w')
 
-  let output = ''
+  t.teardown(() => fs.closeSync(output))
 
-  child.stdout.on('data', (data) => (output += data))
+  const controller = new AbortController()
+  const types = []
 
-  await until(() => output, /^Started /m)
+  for await (const event of run({
+    base,
+    signal: controller.signal,
+    stdio: ['ignore', output, 2]
+  })) {
+    types.push(event.type)
 
-  child.kill('SIGINT')
+    if (event.type === 'started') controller.abort()
+  }
 
-  const [code] = await new Promise((resolve) => child.on('exit', (...args) => resolve(args)))
-
-  t.is(code, 0)
-  t.ok(output.includes('Stopped'), 'the core was given the chance to stop')
+  t.alike(types, ['start', 'started'], 'a core that was stopped does not exit by itself')
+  t.ok(read(base, 'output.log').includes('Stopped'), 'the core was given the chance to stop')
 })
+
+// Windows has no signal for Ctrl+C that one process can send another.
+test(
+  'run stops the core on Ctrl+C',
+  { timeout: 30000, skip: os.platform() === 'win32' },
+  async (t) => {
+    const base = await coreApp(t, echo)
+
+    const child = spawn(process.execPath, [path.join(__dirname, 'bin.js'), 'run'], { cwd: base })
+
+    let output = ''
+
+    child.stdout.on('data', (data) => (output += data))
+
+    await until(() => output, /^Started /m)
+
+    child.kill('SIGINT')
+
+    const [code] = await new Promise((resolve) => child.on('exit', (...args) => resolve(args)))
+
+    t.is(code, 0)
+    t.ok(output.includes('Stopped'), 'the core was given the chance to stop')
+  }
+)
 
 test('call prints the reply to a request, and only that', async (t) => {
   const base = await coreApp(t, echo)
