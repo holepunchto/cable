@@ -965,7 +965,11 @@ async function until(fn, expected) {
 async function tmp(t, files = {}) {
   const base = path.join(fixtures, 'tmp', `${process.pid}-${++tmps}`)
 
-  t.teardown(() => fs.promises.rm(base, { recursive: true, force: true }))
+  // Windows refuses to remove the working directory of a process, so this
+  // waits for the teardowns that stop the processes that run in it.
+  t.teardown(() => fs.promises.rm(base, { recursive: true, force: true, maxRetries: 10 }), {
+    order: 1
+  })
 
   for (const [name, source] of Object.entries(files)) {
     const file = path.join(base, name)
