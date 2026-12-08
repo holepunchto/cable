@@ -4,11 +4,11 @@ const { spawn, spawnSync } = require('child_process')
 const path = require('path')
 const { pathToFileURL } = require('url')
 const test = require('brittle')
-const build = require('./lib/commands/build')
-const init = require('./lib/commands/init')
-const create = require('./lib/commands/create')
-const add = require('./lib/commands/add')
-const clean = require('./lib/commands/clean')
+const build = events(require('./lib/commands/build'))
+const init = events(require('./lib/commands/init'))
+const create = events(require('./lib/commands/create'))
+const add = events(require('./lib/commands/add'))
+const clean = events(require('./lib/commands/clean'))
 
 const fixtures = path.join(__dirname, 'test/fixtures')
 
@@ -65,7 +65,7 @@ test('init sets up a React Native app with the identifier of its Android project
     'ios/MyApp.xcodeproj/project.pbxproj': 'SDKROOT = iphoneos;\n'
   })
 
-  init({ base })
+  await init({ base })
   await build({ base })
 
   const pkg = JSON.parse(read(base, 'package.json'))
@@ -93,7 +93,7 @@ test('init sets up an Expo app and lists the config plugin in app.json', async (
     })
   })
 
-  init({ base })
+  await init({ base })
 
   t.ok(
     read(base, 'cable.config.js').includes(
@@ -121,7 +121,7 @@ test('init sets up native iOS and Android apps side by side', async (t) => {
       'plugins {\n  alias(libs.plugins.android.application)\n}\n\nandroid {\n  namespace = "com.example.native"\n}\n'
   })
 
-  init({ base })
+  await init({ base })
   await build({ base })
 
   t.ok(fs.existsSync(path.join(base, 'cable/ios/cores/core/Package.swift')))
@@ -133,7 +133,7 @@ test('init sets up native iOS and Android apps side by side', async (t) => {
 test('init leaves an app that is already set up alone', async (t) => {
   const base = await tmp(t, { 'package.json': '{}', 'cable.config.js': '// Mine\n' })
 
-  t.exception(() => init({ base }), /cable\.config\.js already exists/)
+  await t.exception(init({ base }), /cable\.config\.js already exists/)
   t.is(read(base, 'cable.config.js'), '// Mine\n')
   t.is(read(base, 'package.json'), '{}')
 })
@@ -141,7 +141,7 @@ test('init leaves an app that is already set up alone', async (t) => {
 test('create makes a core of its own that builds', async (t) => {
   const base = path.join(await tmp(t), 'shared-core')
 
-  create({ dir: base, targets: ['node', 'python'] })
+  await create({ dir: base, targets: ['node', 'python'] })
   await build({ base })
 
   t.ok(fs.existsSync(path.join(base, 'cable/node/cores/shared-core/package.json')))
@@ -151,6 +151,39 @@ test('create makes a core of its own that builds', async (t) => {
     )
   )
   t.absent(JSON.parse(read(base, 'package.json')).dependencies?.['shared-core'])
+})
+
+test('create --schema makes a core whose commands are declared in a schema', async (t) => {
+  const base = path.join(await tmp(t), 'typed-core')
+
+  await create({ dir: base, schema: true })
+  await build({ base })
+
+  const called = cable(['call', 'echo', 'Hello'], base)
+
+  t.is(called.status, 0)
+  t.is(called.stdout, 'Hello\n')
+})
+
+test('init --schema sets the schema on the core of the app', async (t) => {
+  const base = await tmp(t, { 'package.json': JSON.stringify({ name: 'my-app' }) })
+
+  await init({ base, targets: ['node'], schema: true })
+
+  t.ok(
+    read(base, 'cable.config.js').includes("core: { entry: './core.js', schema: './schema.js' }")
+  )
+  t.ok(JSON.parse(read(base, 'package.json')).devDependencies['bare-rpc-schema'])
+  t.is(cable(['call', 'echo', 'Hello'], base).stdout, 'Hello\n')
+})
+
+test('init writes ES modules for a package that makes .js files ES modules', async (t) => {
+  const base = await tmp(t, { 'package.json': JSON.stringify({ name: 'my-app', type: 'module' }) })
+
+  await init({ base, targets: ['node'], schema: true })
+
+  t.ok(read(base, 'cable.config.js').startsWith('export default {'))
+  t.is(cable(['call', 'echo', 'Hello'], base).stdout, 'Hello\n')
 })
 
 test('add inserts targets into the config as it is written', async (t) => {
@@ -476,6 +509,44 @@ test(
 )
 
 test(
+  'dev refreshes a core with a schema, and answers what the app sent while it was broken',
+  { timeout: 60000 },
+  async (t) => {
+    const greeter = (greeting) =>
+      `module.exports = function start({ rpc }) {\n  rpc.handle({ async *greet({ name }) { yield '${greeting}, ' + name } })\n  return () => {}\n}\n`
+
+    const base = await devApp(t, greeter('Hello'), '', { 'schema.js': schema })
+
+    const output = await dev(t, base)
+
+    const harness = await import(
+      pathToFileURL(path.join(base, 'cable/node/cores/core/index.js')).href
+    )
+    const { ipc, rpc } = await harness.start()
+
+    const greet = async () => {
+      const values = []
+      for await (const value of rpc.greet({ name: 'Ada', times: 1 })) values.push(value)
+      return values
+    }
+
+    t.alike(await greet(), ['Hello, Ada'])
+
+    await fs.promises.writeFile(path.join(base, 'core.js'), 'module.exports = function start() {\n')
+    await until(() => output.text, /SyntaxError/)
+
+    const greeted = greet()
+    const unknown = rpc.echo('Hello')
+
+    await fs.promises.writeFile(path.join(base, 'core.js'), greeter('Hi'))
+
+    t.alike(await greeted, ['Hi, Ada'])
+    await t.exception(unknown, /Unknown command/, 'what the core does not handle is refused')
+    t.is(await ipc.terminate(), 0)
+  }
+)
+
+test(
   'dev fails what the old core left unanswered, and drops its handlers',
   { timeout: 60000 },
   async (t) => {
@@ -618,6 +689,57 @@ const echo = `module.exports = function start({ rpc }) {
 }
 `
 
+const schema = `const Schema = require('bare-rpc-schema')
+
+const schema = new Schema({ roles: ['host', 'core'] })
+
+schema.struct('greeting', [
+  { name: 'name', type: 'string' },
+  { name: 'times', type: 'uint' }
+])
+schema.struct('counter', [
+  { name: 'from', type: 'uint' },
+  { name: 'next', type: { optional: 'uint' } }
+])
+
+schema.request('echo', { server: 'core', request: 'string', response: 'string' })
+schema.request('greet', { server: 'core', request: 'greeting', response: { stream: 'string' } })
+schema.request('count', { server: 'core', request: 'counter', response: 'counter' })
+schema.request('introduce', { server: 'core', response: 'string' })
+schema.request('whoami', { server: 'host', response: 'string' })
+
+module.exports = schema
+`
+
+const typed = `module.exports = function start({ rpc }) {
+  rpc.handle({
+    echo(text) {
+      return text
+    },
+    async *greet({ name, times }) {
+      for (let i = 0; i < times; i++) yield 'Hello, ' + name
+    },
+    count({ from }) {
+      return { from, next: from + 1 }
+    },
+    async introduce() {
+      return 'I am ' + (await rpc.whoami())
+    }
+  })
+
+  return () => console.log('Stopped')
+}
+`
+
+function schemaApp(t, core, files = {}) {
+  return coreApp(t, core, {
+    'schema.js': schema,
+    'cable.config.js':
+      "module.exports = { cores: { core: { entry: './core.js', schema: './schema.js' } } }",
+    ...files
+  })
+}
+
 test('run stops the core when told to', { timeout: 30000 }, async (t) => {
   const base = await coreApp(t, echo)
 
@@ -654,6 +776,26 @@ test('call prints the reply to a request, and only that', async (t) => {
 
   t.is(piped.status, 0)
   t.is(piped.stdout, 'One\nTwo\n')
+})
+
+test('call names the commands of a core with a schema, and sends and prints JSON', async (t) => {
+  const base = await schemaApp(t, typed, {
+    'plain.js': echo,
+    'cable.config.js':
+      "module.exports = { cores: { core: { entry: './core.js', schema: './schema.js' }, plain: './plain.js' } }"
+  })
+
+  const greeted = cable(['call', '--core', 'core', 'greet', '{"name":"Ada","times":2}'], base)
+
+  t.is(greeted.status, 0)
+  t.is(greeted.stdout, 'Hello, Ada\nHello, Ada\n', 'each value of a stream is a line')
+
+  const piped = cable(['call', '--core', 'core'], base, 'echo One\nnope\ncount {"from":1}\n')
+
+  t.is(piped.stdout, 'One\n{"from":1,"next":2}\n')
+  t.ok(piped.stderr.includes("Unknown command 'nope', expected one of"))
+
+  t.is(cable(['call', '--core', 'plain', '1', 'Plain'], base).stdout, 'Plain\n')
 })
 
 test('test exits with the outcome of the tests', async (t) => {
@@ -697,6 +839,36 @@ test('core', async (t) => {
   t.ok(stdout.includes('Stopped'), 'the core was stopped once the test ended')
 })
 
+test('test can start a core with a schema and request it as the app would', async (t) => {
+  const base = await schemaApp(t, typed, {
+    'test/index.js': `const test = require('brittle')
+const { start } = require('cable/test')
+
+test('core', async (t) => {
+  const { rpc } = await start(t, require('../core'), {
+    schema: require('../schema'),
+    handlers: {
+      whoami() {
+        return 'Ada'
+      }
+    }
+  })
+
+  t.is(await rpc.echo('Hello'), 'Hello')
+  t.is(await rpc.introduce(), 'I am Ada')
+})
+`
+  })
+
+  await fs.promises.mkdir(path.join(base, 'node_modules'))
+  await fs.promises.symlink(__dirname, path.join(base, 'node_modules', 'cable'), 'junction')
+
+  const { status, stdout } = cable(['test'], base)
+
+  t.is(status, 0, stdout)
+  t.ok(stdout.includes('Stopped'), 'the core was stopped once the test ended')
+})
+
 test('test lowers the tests as for the engine it is given', async (t) => {
   const base = await coreApp(t, echo, {
     'test.mjs':
@@ -706,6 +878,17 @@ test('test lowers the tests as for the engine it is given', async (t) => {
   t.is(cable(['test'], base).status, 1)
   t.is(cable(['test', '--engine', 'quickjs'], base).status, 0)
 })
+
+// Run a command to its end, resolving with what it yielded.
+function events(command) {
+  return async (opts) => {
+    const result = []
+
+    for await (const event of command(opts)) result.push(event)
+
+    return result
+  }
+}
 
 let tmps = 0
 
@@ -719,11 +902,15 @@ function coreApp(t, core, files = {}) {
 }
 let ports = 19300 + (process.pid % 500) * 4
 
-function devApp(t, core, options = '') {
+function devApp(t, core, options = '', files = {}) {
+  const entry =
+    'schema.js' in files ? "{ entry: './core.js', schema: './schema.js' }" : "'./core.js'"
+
   return tmp(t, {
     'package.json': JSON.stringify({ name: 'dev-app' }),
     'core.js': core,
-    'cable.config.js': `module.exports = { cores: { core: './core.js' }, targets: { node: { out: 'cable/node' } }${options} }`
+    'cable.config.js': `module.exports = { cores: { core: ${entry} }, targets: { node: { out: 'cable/node' } }${options} }`,
+    ...files
   })
 }
 

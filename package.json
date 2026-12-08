@@ -4,9 +4,53 @@
   "description": "Link your app to the internet of peers",
   "exports": {
     "./package": "./package.json",
-    ".": {
-      "types": "./index.d.ts",
-      "default": "./index.js"
+    "./config": {
+      "types": "./config.d.ts",
+      "default": "./config.js"
+    },
+    "./commands/create": {
+      "types": "./lib/commands/create.d.ts",
+      "default": "./lib/commands/create.js"
+    },
+    "./commands/init": {
+      "types": "./lib/commands/init.d.ts",
+      "default": "./lib/commands/init.js"
+    },
+    "./commands/add": {
+      "types": "./lib/commands/add.d.ts",
+      "default": "./lib/commands/add.js"
+    },
+    "./commands/dev": {
+      "types": "./lib/commands/dev.d.ts",
+      "default": "./lib/commands/dev.js"
+    },
+    "./commands/run": {
+      "types": "./lib/commands/run.d.ts",
+      "default": "./lib/commands/run.js"
+    },
+    "./commands/call": {
+      "types": "./lib/commands/call.d.ts",
+      "default": "./lib/commands/call.js"
+    },
+    "./commands/build": {
+      "types": "./lib/commands/build.d.ts",
+      "default": "./lib/commands/build.js"
+    },
+    "./commands/test": {
+      "types": "./lib/commands/test.d.ts",
+      "default": "./lib/commands/test.js"
+    },
+    "./commands/inspect": {
+      "types": "./lib/commands/inspect.d.ts",
+      "default": "./lib/commands/inspect.js"
+    },
+    "./commands/doctor": {
+      "types": "./lib/commands/doctor.d.ts",
+      "default": "./lib/commands/doctor.js"
+    },
+    "./commands/clean": {
+      "types": "./lib/commands/clean.d.ts",
+      "default": "./lib/commands/clean.js"
     },
     "./hot": {
       "types": "./hot.d.ts",
@@ -21,8 +65,8 @@
     "cable": "bin.js"
   },
   "files": [
-    "index.js",
-    "index.d.ts",
+    "config.js",
+    "config.d.ts",
     "hot.js",
     "hot.d.ts",
     "bin.js",
@@ -44,18 +88,21 @@
   },
   "homepage": "https://github.com/holepunchto/cable#readme",
   "dependencies": {
+    "bare-abort-controller": "^1.1.3",
     "bare-bundle": "^1.12.0",
     "bare-refresh": "^0.1.4",
     "bare-refresh-transport-tcp": "^0.1.1",
     "bare-refresh-watch": "^0.1.0",
     "bare-rpc": "^2.2.0",
+    "bare-rpc-schema": "^0.1.0",
     "bare-sidecar": "^1.0.0",
-    "bare-stow": "^0.4.2",
+    "bare-stow": "^0.4.3",
     "bare-stow-host": "^0.2.0",
     "bare-stow-target-pear-runtime": "^0.4.0",
     "bare-stow-target-react-native": "^0.4.0",
     "bare-stow-transform-obfuscate": "^0.1.1",
     "bare-stream": "^2.13.4",
+    "compact-encoding": "^3.0.0",
     "paparam": "^1.15.0"
   },
   "devDependencies": {

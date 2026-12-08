@@ -33,11 +33,55 @@ module.exports = function start({ rpc }) {
 }
 ```
 
-### Configuration
+### Schemas
 
-The cores of an app are configured in `cable.config.js`, which exports either an object or a function that returns one. The function is called with `{ mode }`, the command the cores are configured for, such as `build`:
+A core can declare its commands in a schema of <https://github.com/holepunchto/bare-rpc-schema> instead, so that they are named and typed in the core and in the app alike. `cable init --schema` and `cable create --schema` start a core with one. The schema is set with the core in `cable.config.js`, as a schema or the path of a module exporting one:
 
 ```js
+module.exports = {
+  cores: { core: { entry: './core.js', schema: './schema.js' } },
+  targets: { ios: { out: 'cable/ios' } }
+}
+```
+
+```js
+const Schema = require('bare-rpc-schema')
+
+const schema = new Schema({ roles: ['host', 'core'] })
+
+schema.request('echo', { server: 'core', request: 'string', response: 'string' })
+
+module.exports = schema
+```
+
+The app takes the first role and the core the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
+
+```js
+module.exports = function start({ rpc }) {
+  rpc.handle({
+    echo(text) {
+      return text
+    }
+  })
+}
+```
+
+The harness of the core binds the class of the role of the app, in every language:
+
+```swift
+let core = try await Core.start()
+
+print(try await core.rpc.echo("hello"))
+```
+
+See <https://github.com/holepunchto/bare-stow#bare-rpc-schema> for the harness in each language. Changing the schema changes the harness, so run `cable build` again, or restart `cable dev`, and build the app again.
+
+### Configuration
+
+The cores of an app are configured in `cable.config.js`, which exports either an object or a function that returns one. It's a CommonJS or an ES module, as `package.json` makes `.js` files, which is how `cable init` writes it. The function is called with `{ mode }`, the command the cores are configured for, such as `build`. The type of the config, which lists the modes and the options of every target, is exported from `cable/config`:
+
+```js
+/** @type {import('cable/config').Config} */
 module.exports = ({ mode }) => ({
   cores: { core: './core.js', push: './push.js' },
   targets: {
@@ -52,13 +96,14 @@ The options are:
 
 | Option       | Default                                           | Description                                                                                                                                |
 | :----------- | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
-| `cores`      | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens.                                               |
+| `cores`      | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens. Each is its entry, or `{ entry, schema }`.    |
+| `core`       | None                                              | The options of the core without `cores`, as `{ entry, schema }`, where `entry` defaults to `main` of `package.json`.                       |
 | `targets`    | None, so at least one must be set                 | The targets to build the cores for, keyed by their names, each with an `out` directory and `options`.                                      |
 | `obfuscate`  | `true` for `build`, otherwise `false`             | Whether to obfuscate the cores with <https://github.com/holepunchto/bare-stow-transform-obfuscate>, or its options.                        |
 | `transforms` | `[]`                                              | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated.                                              |
 | `grace`      | `5000`                                            | How long a core may take to stop when `cable dev` starts it again, in milliseconds, before it's left behind and the new one starts anyway. |
 
-Without `cores`, the package is a single core, such as a core shared by several apps.
+Without `cores`, the package is a single core, such as a core shared by several apps, and `core` sets its options.
 
 ### Targets
 
@@ -119,6 +164,14 @@ test('echo', async (t) => {
 
 `start(t, core, { handlers })` resolves once the core is ready, and `handlers` registers what the app answers when the core sends requests or events of its own. The core is stopped once the test has ended: the `stop()` that it returned is run and its IPC is closed. To stop it before then, such as to start it again on the same storage, call `stop()` on what `start()` resolves with.
 
+For a core with a schema, pass the schema as `schema`. The core then receives the class of its role, `rpc` is the class of the role of the app, and `handlers` are the handlers of that class:
+
+```js
+const { rpc } = await start(t, require('./core'), { schema: require('./schema') })
+
+t.is(await rpc.echo('hello'), 'hello')
+```
+
 #### From the app
 
 Tests in the language of the app start the core as the app does, so run `cable build` before them. A development build only runs while `cable dev` serves it, so tests of the app wait for it, which `cable doctor` points out.
@@ -156,17 +209,25 @@ For workers without the rest of Cable, such as RPC, `cable dev` and `cable test`
 
 ### API
 
-The commands are also available from JavaScript, such as for other tools to build on:
+Each command is also exported from `cable/commands/<command>`, such as for other tools to build on. A command takes the options of its flags, prints nothing, and yields what it does as events, which the `cable` command line prints:
 
 ```js
-const cable = require('cable')
+const build = require('cable/commands/build')
 
-await cable.build({ base: process.cwd(), targets: ['expo'] })
-
-const { out, options, development } = await cable.target(process.cwd(), 'expo')
+for await (const event of build({ base: process.cwd(), targets: ['expo'] })) {
+  if (event.type === 'step') console.log(event.message)
+}
 ```
 
-`build({ base, targets })` builds as `cable build` does. `target(base, name)` resolves a target of `cable.config.js` to the absolute path of its output, its options with their defaults, and whether `cable dev` left a development build in its output.
+The events of each command are typed in its declarations. Errors are thrown from the iteration. `dev` and `run` run until the `signal` they're given is aborted, and `call` reads requests from `input`, an iterable of lines, unless given a `command`.
+
+`target(base, name)` from `cable/config` resolves a target of `cable.config.js` to the absolute path of its output, its options with their defaults, and whether `cable dev` left a development build in its output:
+
+```js
+const { target } = require('cable/config')
+
+const { out, options, development } = await target(process.cwd(), 'expo')
+```
 
 ### Commands
 
@@ -175,8 +236,10 @@ const { out, options, development } = await cable.target(process.cwd(), 'expo')
 Create a core of its own in a directory that is empty or does not exist yet, such as one shared between apps. It's built for `node`, unless told otherwise.
 
 ```console
-cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>]
+cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>] [--schema]
 ```
+
+With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
 
 #### `cable init`
 
@@ -197,8 +260,10 @@ Set up Cable in the app in the current directory. It writes `cable.config.js` wi
 The identifier names the Kotlin packages of the cores, and is the `android.package` of an Expo app or the `namespace` or `applicationId` of the Android project, unless told otherwise.
 
 ```console
-cable init [--target|-t <name>]... [--identifier <id>]
+cable init [--target|-t <name>]... [--identifier <id>] [--schema]
 ```
+
+With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
 
 #### `cable add`
 
@@ -263,6 +328,8 @@ Run a core on this machine and send it a request for `command` with `data`, and 
 ```console
 cable call [command] [data] [--core|-c <name>]
 ```
+
+For a core without a schema, the command is a number and the data is sent as is. For a core with a schema, the command is its name in the schema, and the data is JSON, unless the command takes a `string` or a `buffer`. The reply is printed the same way, and each value of a stream on a line of its own. Commands that stream their request can't be sent.
 
 #### `cable build`
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { command, arg, rest, flag, summary, bail } = require('paparam')
 const pkg = require('./package')
+const cli = require('./lib/cli')
 
 const init = command(
   'init',
@@ -10,8 +11,17 @@ const init = command(
     '--identifier <id>',
     'The identifier of the app, which names its Kotlin package (default: that of the app)'
   ),
-  ({ flags }) => {
-    require('./lib/commands/init')({ targets: flags.target, identifier: flags.identifier })
+  flag('--schema', 'Declare the RPC of the core in a bare-rpc-schema schema'),
+  async ({ flags }) => {
+    const { target, identifier, schema } = flags
+
+    await cli.run(
+      require('./lib/commands/init'),
+      { targets: target, identifier, schema },
+      cli.written
+    )
+
+    cli.next(['npm install', 'npx cable build'])
   }
 )
 
@@ -22,10 +32,23 @@ const create = command(
   flag('--name <name>', 'The name of the core (default: the name of the directory)'),
   flag('--target|-t <name>', 'A target to build for (default: node)').multiple(),
   flag('--identifier <id>', 'The identifier of the core, which names its Kotlin package'),
-  ({ args, flags }) => {
-    const { name, target, identifier } = flags
+  flag('--schema', 'Declare the RPC of the core in a bare-rpc-schema schema'),
+  async ({ args, flags }) => {
+    const { name, target, identifier, schema } = flags
 
-    require('./lib/commands/create')({ dir: args.dir, name, targets: target, identifier })
+    let base = null
+
+    await cli.run(
+      require('./lib/commands/create'),
+      { dir: args.dir, name, targets: target, identifier, schema },
+      (event) => {
+        if (event.type === 'create') base = event.base
+
+        cli.written(event)
+      }
+    )
+
+    cli.next([`cd ${cli.location(base)}`, 'npm install', 'npx cable build'])
   }
 )
 
@@ -40,7 +63,11 @@ const add = command(
   async ({ rest, flags }) => {
     if (!rest || rest.length === 0) throw new Error('add requires a target')
 
-    await require('./lib/commands/add')({ targets: rest, identifier: flags.identifier })
+    await cli.run(
+      require('./lib/commands/add'),
+      { targets: rest, identifier: flags.identifier },
+      cli.written
+    )
   }
 )
 
@@ -49,7 +76,7 @@ const build = command(
   summary('Build the cores of the app for every target'),
   flag('--target|-t <name>', 'Only build for this target').multiple(),
   async ({ flags }) => {
-    await require('./lib/commands/build')({ targets: flags.target })
+    await cli.run(require('./lib/commands/build'), { targets: flags.target }, cli.written)
   }
 )
 
@@ -61,10 +88,12 @@ const dev = command(
   async ({ flags }) => {
     const { target, port } = flags
 
-    await require('./lib/commands/dev')({
-      targets: target,
-      port: port ? Number(port) : undefined
-    })
+    await cli.run(
+      require('./lib/commands/dev'),
+      { targets: target, port: port === undefined ? undefined : Number(port) },
+      cli.dev,
+      { stoppable: true }
+    )
   }
 )
 
@@ -73,20 +102,32 @@ const run = command(
   summary('Run a core on this machine and print what it prints'),
   flag('--core|-c <name>', 'The core to run (default: the only one)'),
   async ({ flags }) => {
-    await require('./lib/commands/run')({ core: flags.core })
+    await cli.run(require('./lib/commands/run'), { core: flags.core }, cli.running, {
+      stoppable: true
+    })
   }
 )
 
 const call = command(
   'call',
   summary('Run a core and send it RPC requests'),
-  arg('[command]', 'The command to request (default: read requests from stdin)'),
-  arg('[data]', 'The data to send with the request'),
+  arg(
+    '[command]',
+    'The command to request, by number or by name in the schema (default: read requests from stdin)'
+  ),
+  arg('[data]', 'The data to send with the request, as JSON for a type of the schema'),
   flag('--core|-c <name>', 'The core to call (default: the only one)'),
   async ({ args, flags }) => {
     const { command, data } = args
 
-    await require('./lib/commands/call')({ core: flags.core, command, data })
+    // The output of the core goes to stderr, so that stdout holds only replies.
+    const input = command === undefined ? lines(process.stdin) : null
+
+    await cli.run(
+      require('./lib/commands/call'),
+      { core: flags.core, command, data, input, stdio: ['ignore', 2, 2] },
+      cli.call
+    )
   }
 )
 
@@ -96,7 +137,11 @@ const test = command(
   arg('[entry]', 'The entry point of the tests (default: test)'),
   flag('--engine <name>', 'Lower the tests as for this engine (default: v8)'),
   async ({ args, flags }) => {
-    await require('./lib/commands/test')({ entry: args.entry, engine: flags.engine })
+    await cli.run(
+      require('./lib/commands/test'),
+      { entry: args.entry, engine: flags.engine },
+      cli.test
+    )
   }
 )
 
@@ -110,7 +155,15 @@ const inspect = command(
   async ({ flags }) => {
     const { target, core, files, json } = flags
 
-    await require('./lib/commands/inspect')({ targets: target, cores: core, files, json })
+    const reports = []
+
+    await cli.run(
+      require('./lib/commands/inspect'),
+      { targets: target, cores: core },
+      json ? ({ type, ...report }) => reports.push(report) : cli.inspect({ files })
+    )
+
+    if (json) console.log(JSON.stringify(reports, null, 2))
   }
 )
 
@@ -118,12 +171,12 @@ const doctor = command(
   'doctor',
   summary('Check what the app and this machine are missing'),
   async () => {
-    await require('./lib/commands/doctor')()
+    await cli.run(require('./lib/commands/doctor'), {}, cli.doctor())
   }
 )
 
 const clean = command('clean', summary('Remove what Cable has written'), async () => {
-  await require('./lib/commands/clean')()
+  await cli.run(require('./lib/commands/clean'), {}, cli.written)
 })
 
 const cmd = command(
@@ -148,6 +201,12 @@ const cmd = command(
     console.log(cmd.help())
   }
 )
+
+// The lines of `stream`, read only once they're asked for, as lines that are
+// read before then would be lost.
+async function* lines(stream) {
+  yield* require('readline').createInterface({ input: stream, terminal: false })
+}
 
 function onbail({ reason, flag, arg, err }) {
   process.exitCode = 1
