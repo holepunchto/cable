@@ -1,6 +1,6 @@
 {
   "name": "cable",
-  "version": "0.0.0",
+  "version": "2.0.0-0",
   "description": "Link your app to the internet of peers",
   "exports": {
     "./package": "./package.json",
