@@ -99,8 +99,8 @@ The options are:
 | `cores`      | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens. Each is its entry, or `{ entry, schema }`.    |
 | `core`       | None                                              | The options of the core without `cores`, as `{ entry, schema }`, where `entry` defaults to `main` of `package.json`.                       |
 | `targets`    | None, so at least one must be set                 | The targets to build the cores for, keyed by their names, each with an `out` directory and `options`.                                      |
-| `obfuscate`  | `true` for `build`, otherwise `false`             | Whether to obfuscate the cores with <https://github.com/holepunchto/bare-stow-transform-obfuscate>, or its options.                        |
-| `transforms` | `[]`                                              | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated.                                              |
+| `obfuscate`  | `true` for `build`, otherwise `false`             | Whether to obfuscate the cores with <https://github.com/holepunchto/bare-stow-transform-obfuscate>, or its options. Not for `bare`.        |
+| `transforms` | `[]`                                              | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated. Not for `bare`.                              |
 | `grace`      | `5000`                                            | How long a core may take to stop when `cable dev` starts it again, in milliseconds, before it's left behind and the new one starts anyway. |
 
 Without `cores`, the package is a single core, such as a core shared by several apps, and `core` sets its options.
@@ -206,6 +206,25 @@ Only these tests run the core on the engine of the target, as `cable test --engi
 An Expo app uses the `expo` target, which `cable init` picks for it. Unlike for `react-native`, `npx expo prebuild` builds the cores with the config plugin of `expo-cable`, so a build from a fresh clone, such as on EAS Build, has them without running `cable build` first. A development build of `cable dev` is left in place.
 
 For workers without the rest of Cable, such as RPC, `cable dev` and `cable test`, <https://github.com/holepunchto/expo-bare-kit> packs them with Metro instead.
+
+### Bare and Bark
+
+The `bare` target runs each core in a worker of <https://github.com/holepunchto/bare-worker>, and leaves packing the core to the app. The package of the core holds a shim that boots the core from its source, rather than a bundle, so the app packs the core along with its own modules and links its addons for every host it's built for. This is how a core runs in an app built with <https://github.com/holepunchto/bark>, on the desktop and on phones alike. As the app packs the core, `obfuscate` and `transforms` don't apply to it.
+
+```js
+module.exports = {
+  cores: { core: './core.js' },
+  targets: { bare: { out: './cable/bare' } }
+}
+```
+
+```js
+const { start } = require('core')
+
+const { rpc } = await start()
+```
+
+`cable dev` serves the core to an app on this machine, such as one that `bark dev` runs on the desktop. Run both, and a change to the core reloads it in its worker, while `bark dev` refreshes the rest of the app. The worker loads the addons of the core from the cache of `cable dev`, so an app on a phone runs a build of `cable build` instead.
 
 ### API
 
@@ -323,13 +342,44 @@ cable run [--core|-c <name>]
 
 #### `cable call`
 
-Run a core on this machine and send it a request for `command` with `data`, and print the reply. Without a command, each line read from stdin is a request, as a command followed by its data. What the core prints goes to stderr, so that stdout holds only the replies.
+Run a core on this machine, send it a request for `command` with `data`, and print the reply. Without a command, each line read from stdin is a request, as a command followed by its data. Replies go to stdout, each value of a stream on a line of its own, and everything else goes to stderr, so that stdout holds only the replies. Data that starts with `-`, other than a negative number or `-` itself, goes after `--`, as it would otherwise be read as a flag.
 
 ```console
-cable call [command] [data] [--core|-c <name>]
+cable call [--core|-c <name>] [--list|-l] [--wait|-w] [command] [data...]
 ```
 
-For a core without a schema, the command is a number and the data is sent as is. For a core with a schema, the command is its name in the schema, and the data is JSON, unless the command takes a `string` or a `buffer`. The reply is printed the same way, and each value of a stream on a line of its own. Commands that stream their request can't be sent.
+For a core without a schema, the command is a number, and the data is sent as it is, as one argument.
+
+For a core with a schema, the command is its name in the schema, in kebab-case or camelCase. The data of a struct, a variant or a record can be given as fields, one argument each, much as with [HTTPie](https://httpie.io/docs/cli/request-items):
+
+```console
+cable call add-todo title="Buy milk" priority=2 tags:='["home"]' author.name=Ada
+```
+
+| Field         | Value                                                                                       |
+| :------------ | :------------------------------------------------------------------------------------------ |
+| `name=value`  | Text for a field of text, a number for one of numbers, and `true` or `false` for a boolean. |
+| `name:=json`  | JSON, for a field of any type, such as an array or an object.                               |
+| `name=@file`  | The text of a file, as for `=`.                                                             |
+| `name:=@file` | The JSON of a file.                                                                         |
+| `a.b=value`   | A field of a nested object.                                                                 |
+
+The data can also be given whole, as one argument: as JSON, or as it is for a `string` or a `buffer`. `@file` reads it from a file and `-` from stdin. A value that starts with `@` is given as it is by starting it with `\@`. The fields are checked against the schema before the core starts, so a field that is unknown, missing or of the wrong type fails with a message that says so.
+
+```console
+cable call add-todo @todo.json
+cable call echo 'Hello there'
+```
+
+A line of stdin takes the same data, with its arguments quoted as in a shell:
+
+```console
+printf 'echo Hello\nadd-todo title="Buy milk" priority:=2\n' | cable call
+```
+
+`--list` prints the commands that the core answers and those it sends to the app, as signatures, and the types of the schema, without running the core.
+
+What the core sends to the app is printed to stderr as it arrives, marked with `<-`, and its requests are refused, as there's no app to answer them. `--wait` keeps the core running after the replies, to show what it sends later, until Ctrl+C is pressed. Commands that stream their request can't be sent.
 
 #### `cable build`
 

@@ -10,6 +10,7 @@ const create = events(require('./lib/commands/create'))
 const add = events(require('./lib/commands/add'))
 const clean = events(require('./lib/commands/clean'))
 const run = require('./lib/commands/run')
+const call = require('./lib/commands/call')
 
 const fixtures = path.join(__dirname, 'test/fixtures')
 
@@ -712,6 +713,7 @@ schema.request('greet', { server: 'core', request: 'greeting', response: { strea
 schema.request('count', { server: 'core', request: 'counter', response: 'counter' })
 schema.request('introduce', { server: 'core', response: 'string' })
 schema.request('whoami', { server: 'host', response: 'string' })
+schema.event('log', { server: 'host', data: 'string' })
 
 module.exports = schema
 `
@@ -821,17 +823,102 @@ test('call names the commands of a core with a schema, and sends and prints JSON
       "module.exports = { cores: { core: { entry: './core.js', schema: './schema.js' }, plain: './plain.js' } }"
   })
 
-  const greeted = cable(['call', '--core', 'core', 'greet', '{"name":"Ada","times":2}'], base)
+  const greeted = cable(['call', 'greet', '{"name":"Ada","times":2}', '--core', 'core'], base)
 
   t.is(greeted.status, 0)
   t.is(greeted.stdout, 'Hello, Ada\nHello, Ada\n', 'each value of a stream is a line')
 
-  const piped = cable(['call', '--core', 'core'], base, 'echo One\nnope\ncount {"from":1}\n')
+  const piped = cable(
+    ['call', '--core', 'core'],
+    base,
+    'echo One two\nnope\ncount {"from":1}\ngreet name="Ada Lovelace" times=1\n'
+  )
 
-  t.is(piped.stdout, 'One\n{"from":1,"next":2}\n')
+  t.is(piped.stdout, 'One two\n{"from":1,"next":2}\nHello, Ada Lovelace\n')
   t.ok(piped.stderr.includes("Unknown command 'nope', expected one of"))
 
   t.is(cable(['call', '--core', 'plain', '1', 'Plain'], base).stdout, 'Plain\n')
+})
+
+test('call takes the fields of the data of a command, and checks them against the schema', async (t) => {
+  const base = await schemaApp(t, typed, { 'counter.json': '{ "from": 3 }' })
+
+  const fields = cable(['call', 'greet', 'name=Ada', 'times=2'], base)
+
+  t.is(fields.stdout, 'Hello, Ada\nHello, Ada\n', 'a number is given with = for a field of numbers')
+  t.is(cable(['call', 'count', 'from:=1', 'next:=null'], base).stdout, '{"from":1,"next":2}\n')
+  t.is(cable(['call', 'count', '@counter.json'], base).stdout, '{"from":3,"next":4}\n')
+  t.is(cable(['call', 'count', '-'], base, '{"from":5}').stdout, '{"from":5,"next":6}\n')
+  t.is(cable(['call', 'echo', '@counter.json'], base).stdout, '{ "from": 3 }\n')
+  t.is(cable(['call', 'echo', '--', '--core'], base).stdout, '--core\n', 'what follows -- is data')
+
+  const failures = [
+    [['greet', 'name=Ada', 'times=2', 'title=Dr'], "Unknown field 'title'"],
+    [['greet', 'name=Ada'], "Missing field 'times' of type uint"],
+    [['greet', 'name=Ada', 'times=many'], "Field 'times' must be an integer"],
+    [['echo', 'One', 'two'], "'echo' takes string as one argument, so quote it"]
+  ]
+
+  for (const [args, message] of failures) {
+    const failed = cable(['call', ...args], base)
+
+    t.is(failed.status, 1)
+    t.ok(failed.stderr.includes(message), message)
+  }
+})
+
+test('call lists the commands and types of the schema of a core', async (t) => {
+  const base = await schemaApp(t, typed)
+
+  const { status, stdout } = cable(['call', '--list'], base)
+
+  t.is(status, 0)
+  t.ok(stdout.includes('greet(greeting): stream<string>'))
+  t.ok(stdout.includes('whoami(): string'), 'with what the core sends to the app')
+  t.ok(stdout.includes('counter: { from: uint, next?: uint }'))
+})
+
+test('call shows what the core sends, and refuses its requests', { timeout: 30000 }, async (t) => {
+  const base = await schemaApp(
+    t,
+    `module.exports = function start({ rpc }) {
+  rpc.handle({
+    echo(text) {
+      setTimeout(() => rpc.log('Later'), 100)
+
+      return text
+    },
+    async introduce() {
+      return 'I am ' + (await rpc.whoami())
+    }
+  })
+}
+`
+  )
+
+  const introduced = cable(['call', 'introduce'], base)
+
+  t.is(introduced.status, 1)
+  t.ok(introduced.stderr.includes('<- whoami (refused)'))
+  t.ok(introduced.stderr.includes("cable call does not answer 'whoami'"))
+
+  const controller = new AbortController()
+  const received = []
+
+  for await (const event of call({
+    base,
+    command: 'echo',
+    args: ['Now'],
+    wait: true,
+    signal: controller.signal,
+    stdio: 'ignore'
+  })) {
+    received.push(event.type === 'reply' ? event.value : event.command + ' ' + event.value)
+
+    if (event.type === 'receive') controller.abort()
+  }
+
+  t.alike(received, ['Now', 'log Later'], 'what the core sends after the reply is waited for')
 })
 
 test('test exits with the outcome of the tests', async (t) => {

@@ -55,7 +55,7 @@ const create = command(
 const add = command(
   'add',
   summary('Add targets to build for'),
-  rest('<target...>', 'The targets to add'),
+  rest('<target...>', 'The targets to add').interspersed(),
   flag(
     '--identifier <id>',
     'The identifier of the app, which names its Kotlin package (default: that of the app)'
@@ -115,18 +115,30 @@ const call = command(
     '[command]',
     'The command to request, by number or by name in the schema (default: read requests from stdin)'
   ),
-  arg('[data]', 'The data to send with the request, as JSON for a type of the schema'),
+  rest(
+    '[data...]',
+    'The data to send with the request, as name=value or name:=json fields, JSON, @file or - for stdin'
+  ).interspersed(),
   flag('--core|-c <name>', 'The core to call (default: the only one)'),
-  async ({ args, flags }) => {
-    const { command, data } = args
+  flag('--list|-l', 'List the commands and types of the schema of the core'),
+  flag('--wait|-w', 'Keep showing what the core sends after the replies, until Ctrl+C'),
+  async ({ args, rest, flags }) => {
+    const { command } = args
+    const { core, list, wait } = flags
 
-    // The output of the core goes to stderr, so that stdout holds only replies.
+    if (list) {
+      await cli.run(require('./lib/commands/call'), { core, list }, cli.schema)
+      return
+    }
+
     const input = command === undefined ? lines(process.stdin) : null
 
+    // The output of the core goes to stderr, so that stdout holds only replies.
     await cli.run(
       require('./lib/commands/call'),
-      { core: flags.core, command, data, input, stdio: ['ignore', 2, 2] },
-      cli.call
+      { core, command, args: rest || [], input, wait, stdio: ['ignore', 2, 2] },
+      cli.call,
+      { stoppable: true }
     )
   }
 )

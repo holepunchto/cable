@@ -103,7 +103,7 @@
     "bare-stow-transform-obfuscate": "^0.1.1",
     "bare-stream": "^2.13.4",
     "compact-encoding": "^3.0.0",
-    "paparam": "^1.15.0"
+    "paparam": "^1.16.0"
   },
   "devDependencies": {
     "bare-stow-runtime": "^0.1.2",
