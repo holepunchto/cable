@@ -52,6 +52,10 @@
       "types": "./lib/commands/clean.d.ts",
       "default": "./lib/commands/clean.js"
     },
+    "./schema": {
+      "types": "./schema.d.ts",
+      "default": "./schema.js"
+    },
     "./hot": {
       "types": "./hot.d.ts",
       "default": "./hot.js"
@@ -69,6 +73,8 @@
     "config.d.ts",
     "hot.js",
     "hot.d.ts",
+    "schema.js",
+    "schema.d.ts",
     "bin.js",
     "lib"
   ],

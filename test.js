@@ -175,7 +175,6 @@ test('init --schema sets the schema on the core of the app', async (t) => {
   t.ok(
     read(base, 'cable.config.js').includes("core: { entry: './core.js', schema: './schema.js' }")
   )
-  t.ok(JSON.parse(read(base, 'package.json')).devDependencies['bare-rpc-schema'])
   t.is(cable(['call', 'echo', 'Hello'], base).stdout, 'Hello\n')
 })
 
@@ -695,7 +694,7 @@ const echo = `module.exports = function start({ rpc }) {
 }
 `
 
-const schema = `const Schema = require('bare-rpc-schema')
+const schema = `const Schema = require('cable/schema')
 
 const schema = new Schema({ roles: ['host', 'core'] })
 
@@ -953,9 +952,6 @@ test('core', async (t) => {
 `
   })
 
-  await fs.promises.mkdir(path.join(base, 'node_modules'))
-  await fs.promises.symlink(__dirname, path.join(base, 'node_modules', 'cable'), 'junction')
-
   const { status, stdout } = cable(['test'], base)
 
   t.is(status, 0)
@@ -982,9 +978,6 @@ test('core', async (t) => {
 })
 `
   })
-
-  await fs.promises.mkdir(path.join(base, 'node_modules'))
-  await fs.promises.symlink(__dirname, path.join(base, 'node_modules', 'cable'), 'junction')
 
   const { status, stdout } = cable(['test'], base)
 
@@ -1088,6 +1081,8 @@ async function until(fn, expected) {
 async function tmp(t, files = {}) {
   const base = path.join(fixtures, 'tmp', `${process.pid}-${++tmps}`)
 
+  await linkCable()
+
   // Windows refuses to remove the working directory of a process, so this
   // waits for the teardowns that stop the processes that run in it.
   t.teardown(() => fs.promises.rm(base, { recursive: true, force: true, maxRetries: 10 }), {
@@ -1104,6 +1099,16 @@ async function tmp(t, files = {}) {
   await fs.promises.mkdir(base, { recursive: true })
 
   return base
+}
+
+// What is scaffolded imports from `cable`, as an app that depends on it would.
+async function linkCable() {
+  const link = path.join(fixtures, 'tmp', 'node_modules', 'cable')
+
+  if (fs.existsSync(link)) return
+
+  await fs.promises.mkdir(path.dirname(link), { recursive: true })
+  await fs.promises.symlink(__dirname, link, 'junction')
 }
 
 function cable(args, cwd, input) {
