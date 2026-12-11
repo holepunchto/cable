@@ -45,7 +45,7 @@ module.exports = {
 ```
 
 ```js
-const Schema = require('bare-rpc-schema')
+const Schema = require('cable/schema')
 
 const schema = new Schema({ roles: ['host', 'core'] })
 
@@ -54,7 +54,7 @@ schema.request('echo', { server: 'core', request: 'string', response: 'string' }
 module.exports = schema
 ```
 
-The app takes the first role and the core the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
+`cable/schema` exports the `Schema` class of `bare-rpc-schema`, so the app needs no other dependency to declare one. The app takes the first role and the core the second. The core then receives the class of its role as `rpc`, and gives it its handlers:
 
 ```js
 module.exports = function start({ rpc }) {
@@ -258,7 +258,7 @@ Create a core of its own in a directory that is empty or does not exist yet, suc
 cable create <dir> [--name <name>] [--target|-t <name>]... [--identifier <id>] [--schema]
 ```
 
-With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+With `--schema`, the core declares its commands in `schema.js`, with the `Schema` class from `cable/schema`.
 
 #### `cable init`
 
@@ -282,7 +282,7 @@ The identifier names the Kotlin packages of the cores, and is the `android.packa
 cable init [--target|-t <name>]... [--identifier <id>] [--schema]
 ```
 
-With `--schema`, the core declares its commands in `schema.js`, and `bare-rpc-schema` is added to the development dependencies.
+With `--schema`, the core declares its commands in `schema.js`, with the `Schema` class from `cable/schema`.
 
 #### `cable add`
 
