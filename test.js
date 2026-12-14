@@ -30,12 +30,12 @@ test('build stows every core for every target and links their resources', async 
   }
 })
 
-test('build obfuscates the cores unless told not to', async (t) => {
-  const obfuscated = await fixture(t, 'app')
-  const plain = await fixture(t, 'plain')
+test('build obfuscates the cores only when told to', async (t) => {
+  const plain = await fixture(t, 'app')
+  const obfuscated = await fixture(t, 'obfuscated')
 
-  await build({ base: obfuscated, targets: ['node'] })
-  await build({ base: plain })
+  await build({ base: plain, targets: ['node'] })
+  await build({ base: obfuscated })
 
   const read = (base) =>
     fs.readFileSync(path.join(base, 'out/node/cores/core/index.bundle'), 'latin1')

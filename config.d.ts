@@ -99,8 +99,7 @@ interface ConfigOptions {
   /** The targets to build the cores for, keyed by their names. */
   targets?: { [T in TargetName]?: TargetConfig<T> }
   /**
-   * Whether to obfuscate the cores, or the options of the obfuscator. Defaults to `true` for the
-   * `build` mode and `false` otherwise.
+   * Whether to obfuscate the cores, or the options of the obfuscator. Defaults to `false`.
    */
   obfuscate?: boolean | ObfuscateOptions
   /** More `bare-stow` transforms to pass the bundle of each core through, before it's obfuscated. */
