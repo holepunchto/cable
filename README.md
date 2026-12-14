@@ -76,6 +76,51 @@ print(try await core.rpc.echo("hello"))
 
 See <https://github.com/holepunchto/bare-stow#bare-rpc-schema> for the harness in each language. Changing the schema changes the harness, so run `cable build` again, or restart `cable dev`, and build the app again.
 
+#### Modules
+
+A module brings commands of its own for an app to plug into its core, such as a store of blobs. It exports a function that declares its types and commands in a schema, and a `start()` function that handles them, much as a core does:
+
+```js
+// blobs.js
+exports.schema = function (schema) {
+  const [host, core] = schema.roles
+
+  schema.struct('blob', [{ name: 'data', type: 'buffer' }])
+  schema.request('put', { server: core, request: 'blob', response: 'string' })
+  schema.event('changed', { server: host, data: 'string' })
+}
+
+exports.start = function ({ rpc, store }) {
+  rpc.handle({
+    async put(blob) {
+      const id = await store.put(blob.data)
+      rpc.changed(id)
+      return id
+    }
+  })
+}
+```
+
+The app uses the module within a namespace of its schema, which names its types and commands, such as `blobs/put`:
+
+```js
+schema.use('blobs', require('blobs').schema)
+```
+
+The core then starts the module with the namespace of its `rpc`, which handles the commands of the module and keeps the handlers of the rest, along with whatever the module needs, such as storage that the core shares with it:
+
+```js
+const blobs = require('blobs')
+
+module.exports = function start({ rpc }) {
+  blobs.start({ rpc: rpc.blobs, store })
+
+  rpc.handle({ echo: (text) => text })
+}
+```
+
+The app reaches the commands of the module through the same namespace, such as `core.rpc.blobs.put(blob)`, and handles its events with handlers for the namespace, which it may leave out. So that a module works in any app without changes to it, a namespace may only send the app events, and `cable` refuses a schema with a request in a namespace that the app answers. A module may use other modules in namespaces of its own. See <https://github.com/holepunchto/bare-rpc-schema#namespaces> for how namespaces are named in each language.
+
 ### Configuration
 
 The cores of an app are configured in `cable.config.js`, which exports either an object or a function that returns one. It's a CommonJS or an ES module, as `package.json` makes `.js` files, which is how `cable init` writes it. The function is called with `{ mode }`, the command the cores are configured for, such as `build`. The type of the config, which lists the modes and the options of every target, is exported from `cable/config`:
@@ -350,7 +395,7 @@ cable call [--core|-c <name>] [--list|-l] [--wait|-w] [command] [data...]
 
 For a core without a schema, the command is a number, and the data is sent as it is, as one argument.
 
-For a core with a schema, the command is its name in the schema, in kebab-case or camelCase. The data of a struct, a variant or a record can be given as fields, one argument each, much as with [HTTPie](https://httpie.io/docs/cli/request-items):
+For a core with a schema, the command is its name in the schema, in kebab-case or camelCase, such as `blobs/put` or `blobs.put` for a command in a namespace. The data of a struct, a variant or a record can be given as fields, one argument each, much as with [HTTPie](https://httpie.io/docs/cli/request-items):
 
 ```console
 cable call add-todo title="Buy milk" priority=2 tags:='["home"]' author.name=Ada

@@ -70,10 +70,15 @@ interface FailureEvent {
 /** The type of data of a command, as `bare-rpc-schema` resolves it. */
 type TypeReference = { kind: string; [key: string]: unknown }
 
-/** A command of the schema, as `bare-rpc-schema` resolves it, with its name in JavaScript. */
+/**
+ * A command of the schema, as `bare-rpc-schema` resolves it, with its name in JavaScript: `path`
+ * holds its namespaces and its method, such as `['blobs', 'put']`, and `method` joins them with
+ * dots, such as `'blobs.put'`.
+ */
 interface SchemaCommand {
   kind: 'request' | 'event'
   name: string
+  path: string[]
   method: string
   request?: { stream: boolean; type: TypeReference } | null
   response?: { stream: boolean; type: TypeReference } | null

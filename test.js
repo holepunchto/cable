@@ -920,6 +920,81 @@ test('call shows what the core sends, and refuses its requests', { timeout: 3000
   t.alike(received, ['Now', 'log Later'], 'what the core sends after the reply is waited for')
 })
 
+const blobs = `exports.schema = function (schema) {
+  const [host, core] = schema.roles
+
+  schema.struct('blob', [{ name: 'data', type: 'string' }])
+  schema.request('put', { server: core, request: 'blob', response: 'string' })
+  schema.event('changed', { server: host, data: 'string' })
+}
+
+exports.start = function ({ rpc }) {
+  rpc.handle({
+    put(blob) {
+      setTimeout(() => rpc.changed(blob.data), 100)
+
+      return 'Put ' + blob.data
+    }
+  })
+}
+`
+
+test('call reaches the commands of a module in its namespace', { timeout: 30000 }, async (t) => {
+  const base = await schemaApp(
+    t,
+    `const blobs = require('./blobs')
+
+module.exports = function start({ rpc }) {
+  blobs.start({ rpc: rpc.blobs })
+  rpc.handle({ echo: (text) => text })
+}
+`,
+    {
+      'blobs.js': blobs,
+      'schema.js': schema.replace(
+        'module.exports = schema',
+        "schema.use('blobs', require('./blobs').schema)\n\nmodule.exports = schema"
+      )
+    }
+  )
+
+  t.is(cable(['call', 'blobs/put', 'data=One'], base).stdout, 'Put One\n')
+  t.is(cable(['call', 'blobs.put', 'data=Two'], base).stdout, 'Put Two\n')
+  t.is(cable(['call', 'echo', 'Three'], base).stdout, 'Three\n', 'the module kept other handlers')
+
+  const controller = new AbortController()
+  const received = []
+
+  for await (const event of call({
+    base,
+    command: 'blobs/put',
+    args: ['data=Four'],
+    wait: true,
+    signal: controller.signal,
+    stdio: 'ignore'
+  })) {
+    received.push(event.type === 'reply' ? event.value : event.command + ' ' + event.value)
+
+    if (event.type === 'receive') controller.abort()
+  }
+
+  t.alike(received, ['Put Four', 'blobs/changed Four'])
+})
+
+test('a namespace may only send the app events', async (t) => {
+  const base = await schemaApp(t, typed, {
+    'schema.js': schema.replace(
+      'module.exports = schema',
+      "schema.use('blobs', (schema) => schema.request('ask', { server: schema.roles[0] }))\n\nmodule.exports = schema"
+    )
+  })
+
+  const listed = cable(['call', '--list'], base)
+
+  t.is(listed.status, 1)
+  t.ok(listed.stderr.includes("Command 'blobs/ask' is a request that the app answers"))
+})
+
 test('test exits with the outcome of the tests', async (t) => {
   const base = await coreApp(t, echo, {
     'test/index.js': "require('brittle')('passes', (t) => t.pass())\n",
