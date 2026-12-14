@@ -144,7 +144,7 @@ The options are:
 | `cores`      | `main` of `package.json`, named after the package | The cores of the app, keyed by their names, which are lowercase letters, digits and hyphens. Each is its entry, or `{ entry, schema }`.    |
 | `core`       | None                                              | The options of the core without `cores`, as `{ entry, schema }`, where `entry` defaults to `main` of `package.json`.                       |
 | `targets`    | None, so at least one must be set                 | The targets to build the cores for, keyed by their names, each with an `out` directory and `options`.                                      |
-| `obfuscate`  | `true` for `build`, otherwise `false`             | Whether to obfuscate the cores with <https://github.com/holepunchto/bare-stow-transform-obfuscate>, or its options. Not for `bare`.        |
+| `obfuscate`  | `false`                                           | Whether to obfuscate the cores with <https://github.com/holepunchto/bare-stow-transform-obfuscate>, or its options. Not for `bare`.        |
 | `transforms` | `[]`                                              | More `bare-stow` transforms to pass the bundle of each core through, before it is obfuscated. Not for `bare`.                              |
 | `grace`      | `5000`                                            | How long a core may take to stop when `cable dev` starts it again, in milliseconds, before it's left behind and the new one starts anyway. |
 
